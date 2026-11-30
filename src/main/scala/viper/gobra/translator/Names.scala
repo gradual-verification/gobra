@@ -174,6 +174,7 @@ object Names {
   def destructorAdtName(adtName: String, argumentName: String) = s"${adtName}_$argumentName"
   def constructorAdtName(adtName: String, clause: String) = s"${adtName}_$clause"
   def adtClauseTagFunction(adtName: String, clause: String): String = s"${adtName}_${clause}_tag"
+  def rankAdtFunction(adtName: String): String = s"rank$$$adtName"
 
   // unknown values
   def unknownValuesDomain: String = "UnknownValueDomain"

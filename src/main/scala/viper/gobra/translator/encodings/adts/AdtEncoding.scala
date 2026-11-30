@@ -290,9 +290,8 @@ class AdtEncoding extends LeafTypeEncoding {
       )(pos = aPos, info = aInfo, errT = aErrT)))
   }
 
-  private def adtRankFuncName(adtName: String): String = s"rank$$$adtName"
   private def adtRankFunc(adtName: String)(pos: vpr.Position, info: vpr.Info, errT: vpr.ErrorTrafo) = {
-    val funcName = adtRankFuncName(adtName)
+    val funcName = Names.rankAdtFunction(adtName)
     val adtT = adtType(adtName)
     val variableDecl = vpr.LocalVarDecl("x", adtT)(pos, info, errT)
     vpr.DomainFunc(
@@ -306,7 +305,7 @@ class AdtEncoding extends LeafTypeEncoding {
 
   private def applyRankFunc(adtName: String, arg: vpr.Exp)
                    (pos: vpr.Position, info: vpr.Info, errT: vpr.ErrorTrafo): vpr.DomainFuncApp = vpr.DomainFuncApp(
-    funcname = adtRankFuncName(adtName),
+    funcname = Names.rankAdtFunction(adtName),
     args = Seq(arg),
     typVarMap = Map()
   )(pos, info, vpr.Int, adtName, errT)

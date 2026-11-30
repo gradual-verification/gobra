@@ -15,13 +15,13 @@ trait MessageBackTranslator {
 }
 
 case class BacktranslatingReporter(reporter: GobraReporter, backTrackInfo: BackTrackInfo, config: Config,
-                                  jsonLogWriter: Option[JsonSymbExLogWriter] = None) extends PluginAwareReporter {
+                                   annotatedSourceLogWriter: Option[AnnotatedSourceLogWriter] = None) extends PluginAwareReporter {
   override val name: String = reporter.name
   private val msgTranslator: MessageBackTranslator = new DefaultMessageBackTranslator(backTrackInfo, config)
 
   override def doReport(msg: Message): Unit = {
     msg match {
-      case trace: ExecutionTraceReport => jsonLogWriter.foreach(_.write(trace))
+      case trace: ExecutionTraceReport => annotatedSourceLogWriter.foreach(_.write(trace))
       case _ =>
     }
     reporter.report(msgTranslator.translate(msg))

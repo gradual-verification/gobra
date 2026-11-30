@@ -19,7 +19,7 @@ class FieldsImpl extends Fields {
   private val _fieldGenerator: PrimitiveGenerator.PrimitiveGenerator[(String, vpr.Type), vpr.Field] =
     PrimitiveGenerator.simpleGenerator(
       (st: (String, vpr.Type)) => {
-        val f = vpr.Field(name = st._1, typ = st._2)(vpr.NoPosition, vpr.NoInfo, vpr.NoTrafos)
+        val f = vpr.Field(name = st._1, typ = st._2)(vpr.NoPosition, Fields.MemoryLocation, vpr.NoTrafos)
         (f, Vector(f))
       }
     )

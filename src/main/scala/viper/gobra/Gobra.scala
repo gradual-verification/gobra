@@ -14,6 +14,7 @@ import java.util.concurrent.ExecutionException
 import com.typesafe.scalalogging.StrictLogging
 import org.slf4j.LoggerFactory
 import scalaz.Scalaz.futureInstance
+import viper.gobra.ast.frontend.PParameter
 import viper.gobra.ast.internal.Program
 import viper.gobra.ast.internal.transform.{CGEdgesTerminationTransform, ConstantPropagation, InternalTransform, OverflowChecksTransform}
 import viper.gobra.backend.BackendVerifier
@@ -27,6 +28,8 @@ import viper.gobra.translator.Translator
 import viper.gobra.util.Violation.{KnownZ3BugException, LogicException, UglyErrorMessage}
 import viper.gobra.util.{DefaultGobraExecutionContext, GobraExecutionContext}
 import viper.silicon.logger.SymbExLogger
+import viper.silicon.logger.records.data.AfterExecuteRecord
+import viper.silver.ast.{MethodCall, TranslatedPosition}
 import viper.silver.{ast => vpr}
 
 import java.time.format.DateTimeFormatter
@@ -192,6 +195,28 @@ trait GoIdeVerifier {
 }
 
 class Gobra extends GoVerifier with GoIdeVerifier {
+  def isRecordLogged(record: AfterExecuteRecord): Boolean = {
+    record.value.pos match {
+      case _: TranslatedPosition =>
+        record.value.info match {
+          case info: Source.Verifier.Info =>
+            info.node match {
+              case _: viper.gobra.ast.internal.Stmt =>
+                if (info.pnode.isInstanceOf[PParameter]) {
+                  false
+                } else {
+                  record.value match {
+                    case methodCall: MethodCall => methodCall.targets.isEmpty
+                    case _ => true
+                  }
+                }
+              case _ => false
+            }
+          case _ => false
+        }
+      case _ => false
+    }
+  }
 
   override def verify(pkgInfo: PackageInfo, config: Config)(implicit executor: GobraExecutionContext): Future[VerifierResult] = {
     val result = for {
@@ -200,6 +225,7 @@ class Gobra extends GoVerifier with GoIdeVerifier {
       parseResults <- performParsing(finalConfig, pkgInfo)
       _ <- abortCheckpoint(finalConfig)
       typeInfo <- performTypeChecking(finalConfig, pkgInfo, parseResults)
+      _ = SourceNames.registerImports(typeInfo)
       _ <- abortCheckpoint(finalConfig)
       program <- performDesugaring(finalConfig, typeInfo)
       _ <- abortCheckpoint(finalConfig)
@@ -363,6 +389,11 @@ class Gobra extends GoVerifier with GoIdeVerifier {
   private def performVerification(config: Config, pkgInfo: PackageInfo, viperTask: BackendVerifier.Task)(implicit executor: GobraExecutionContext): IntermediateVerifierResult[VerifierResult] = {
     if (config.shouldVerify) {
       SymbExLogger.sourceNameFinder = Some(SourceNames.fromViper)
+      SymbExLogger.domainFunctionRole = Some(SourceNames.domainFunctionRole)
+      SymbExLogger.variableRole = Some(SourceNames.variableRole)
+      SymbExLogger.isPointerTarget = Some(SourceNames.isPointerTarget)
+      SymbExLogger.hasReceiver = Some(SourceNames.hasReceiver)
+      SymbExLogger.isRecordLogged = Some(isRecordLogged)
       val fut = BackendVerifier.verify(viperTask, pkgInfo)(config)
         .map(BackTranslator.backTranslate(_)(config))
         .toEither

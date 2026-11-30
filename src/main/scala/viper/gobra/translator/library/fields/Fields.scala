@@ -15,3 +15,13 @@ trait Fields extends Generator {
 
   def field(t: in.Type)(ctx: Context): vpr.Field
 }
+
+object Fields {
+  /** Marks the fields that [[Fields.field]] generates. Such a field holds the value of a memory location:
+    * `ref.field` is the value at the address `ref`, i.e. the target of a pointer with that address. Other
+    * encodings have fields of their own, e.g. for the contents of a map. */
+  case object MemoryLocation extends vpr.Info {
+    override val comment: Seq[String] = Vector.empty
+    override val isCached: Boolean = false
+  }
+}
