@@ -73,7 +73,6 @@ object ConfigDefaults {
   val DefaultHyperMode: Hyper.Mode = Hyper.Disabled
   val DefaultEnableExperimentalHyperFeatures: Boolean = false
   val DefaultNoVerify: Boolean = false
-  val DefaultLogJson: Boolean = false
   val DefaultLogAnnotatedSource: Boolean = false
   val DefaultNoStreamErrors: Boolean = false
   val DefaultParseAndTypeCheckMode: TaskManagerMode = TaskManagerMode.Parallel

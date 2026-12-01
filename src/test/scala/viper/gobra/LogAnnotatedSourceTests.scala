@@ -220,6 +220,11 @@ class LogAnnotatedSourceTests extends AnyFunSuite {
           |	**r = 2
           |	assert x == 2
           |}
+          |
+          |requires acc(a)
+          |func incr(a *int) {
+          |	*a = *a + 1
+          |}
           |""".stripMargin
       val (result, lines) = annotate(directory, "pointers.gobra", source)
       assert(result == VerifierResult.Success)
@@ -229,8 +234,13 @@ class LogAnnotatedSourceTests extends AnyFunSuite {
       assert(lines(4).contains("(tmp == *a)"))
       assert(lines(5).contains("(*a == *b)"))
       assert(lines(6).contains("(*b == tmp)"))
+      // That a and b have the same target if they are the same pointer is not shown, and no name is defined for it.
+      assert(lines(3) == "func swap(a *int, b *int) {")
+      assert(!lines.exists(_.contains("==> (*")))
       // the value that *a had before its assignment has a name, which is defined where *a first had it
-      assert(lines(3).endsWith(" = *a"))
+      assert(lines(19).startsWith("func incr(a *int) { // ") && lines(19).endsWith(" = *a"))
+      assert(lines(20).startsWith("\t*a = *a + 1 // {heap: [acc(a)], pcs_added: ["))
+      assert(lines(20).contains("(*a == (") && lines(20).contains(" + 1))"))
       // a variable whose address is taken is in the heap: the permission to it is written with its address
       assert(lines(10).startsWith("\tx@ := 1 // {heap: [acc(&x)], pcs_added: [(&x != null), "))
       assert(lines(10).contains("(x == 1)"))
@@ -779,6 +789,182 @@ class LogAnnotatedSourceTests extends AnyFunSuite {
       assert(lines(13).startsWith("\t\ti = i + 1 // held ? {heap: [acc(&c.value)], pcs_added: ["))
       assert(lines(13).contains("} : {heap: [], pcs_added: ["))
       assert(!lines.exists(_.contains(", then ")))
+    }
+  }
+
+  test("a value that only an unfolding expression looks at is named as what the predicate instance holds") {
+    withDirectory { directory =>
+      val source =
+        """package main
+          |
+          |type Counter struct {
+          |	count int
+          |}
+          |
+          |pred (c *Counter) Mem() {
+          |	acc(&c.count) && c.count >= 0
+          |}
+          |
+          |requires c.Mem()
+          |ensures  c.Mem()
+          |func reset(c *Counter)
+          |
+          |requires acc(c.Mem(), 1/2)
+          |ensures  acc(c.Mem(), 1/2)
+          |ensures  unfolding acc(c.Mem(), 1/2) in res == c.count
+          |func peek(c *Counter) (res int)
+          |
+          |requires c.Mem()
+          |func client(c *Counter) {
+          |	x := peek(c)
+          |	assert x >= 0
+          |	reset(c)
+          |	y := peek(c)
+          |	assert y >= 0
+          |}
+          |""".stripMargin
+      val (result, lines) = annotate(directory, "unfolding.gobra", source)
+      assert(result == VerifierResult.Success)
+      assert(lines.map(withoutComments) == source.split("\n", -1).toVector)
+      // The function never unfolds the instance, so no state has a chunk for the count: only the postcondition of
+      // peek looks into the instance. What it and the body of the predicate say about the count is shown with a name
+      // for the count in the instance, which is defined at the line after which the instance first has that content.
+      // For the first call, that is the call: it takes half of the instance and returns it, and from then on the
+      // instance has the content that the postcondition describes. The path has the whole instance again.
+      assert(lines(21).startsWith("\tx := peek(c) // {heap: [c.Mem()], pcs_added: ["))
+      assert(lines(21).contains("(cとcount_22_7 >= 0)"))
+      assert(lines(21).contains("(x == cとcount_22_7)"))
+      assert(lines(21).endsWith(" // cとcount_22_7 = unfolding c.Mem() in c.count"))
+      // The second call looks into the instance that reset returned, which may hold another count. That count is
+      // defined at the line of reset, and the instance is written as the heap has it there.
+      assert(lines(23) == "\treset(c) // {heap: [c.Mem()], pcs_added: []} // cとcount_24_2 = unfolding c.Mem() in c.count")
+      assert(lines(24).startsWith("\ty := peek(c) // {heap: [c.Mem()], pcs_added: ["))
+      assert(lines(24).contains("(cとcount_24_2 >= 0)"))
+      assert(lines(24).contains("(y == cとcount_24_2)"))
+      assert(!lines(24).contains("cとcount_22_7"))
+    }
+  }
+
+  test("a quantified condition about a value in a predicate instance does not hide the path conditions of its line") {
+    withDirectory { directory =>
+      val source =
+        """package main
+          |
+          |type Buf struct {
+          |	n    int
+          |	data []bool
+          |}
+          |
+          |pred (b *Buf) Mem() {
+          |	acc(&b.n) && acc(&b.data) && b.n == len(b.data) &&
+          |	forall i int :: {&b.data[i]} 0 <= i && i < b.n ==> acc(&b.data[i])
+          |}
+          |
+          |requires b.Mem()
+          |requires unfolding b.Mem() in 0 < b.n
+          |func client(b *Buf, x int) {
+          |	y := x + 1
+          |	assert y > x
+          |}
+          |""".stripMargin
+      val (result, lines) = annotate(directory, "quantified.gobra", source)
+      assert(result == VerifierResult.Success)
+      assert(lines.map(withoutComments) == source.split("\n", -1).toVector)
+      // The precondition looks into the instance, which the function never unfolds. The body of the predicate has a
+      // quantified conjunct that is bounded by b.n, and the path conditions keep it. Without a name for the value of
+      // b.n in the instance, it cannot be printed, and neither could any other path condition of its line.
+      assert(!lines.exists(_.contains("not printable")))
+      assert(lines(14).endsWith(" // bとn_15_13 = unfolding b.Mem() in b.n"))
+      assert(lines(15).startsWith("\ty := x + 1 // {heap: [b.Mem()], pcs_added: ["))
+      assert(lines(15).contains("(0 < bとn_15_13)"))
+      assert(lines(15).contains("(y == (x + 1))"))
+    }
+  }
+
+  test("a permission of which a callee takes a part is shown with the amount that is left") {
+    withDirectory { directory =>
+      val source =
+        """package main
+          |
+          |type Counter struct {
+          |	count int
+          |}
+          |
+          |pred (c *Counter) Mem() {
+          |	acc(&c.count)
+          |}
+          |
+          |requires acc(&c.count, 1/2)
+          |ensures  acc(&c.count, 1/2)
+          |func read(c *Counter)
+          |
+          |requires q > 0 && acc(c.Mem(), q)
+          |func keep(c *Counter, ghost q perm)
+          |
+          |requires acc(&c.count) && acc(d.Mem(), 1/2) && acc(e.Mem(), 1/2)
+          |func client(c, d, e *Counter) {
+          |	read(c)
+          |	c.count = 1
+          |	keep(d, 1/4)
+          |	keep(e, 1/4)
+          |}
+          |
+          |requires p > 0 && acc(c.Mem(), p)
+          |func lend(c *Counter, ghost p perm) {
+          |	keep(c, p/2)
+          |}
+          |""".stripMargin
+      val (result, lines) = annotate(directory, "amounts.gobra", source)
+      assert(result == VerifierResult.Success)
+      assert(lines.map(withoutComments) == source.split("\n", -1).toVector)
+      def heap(line: String): String = line.substring(line.indexOf("{heap: ["), line.indexOf("], pcs_added: "))
+      // The permissions come with the parameters, and the calls pass the variables of the body that the parameters
+      // are copied to. The terms alone then do not tell Silicon which chunk a call takes its permission from, and it
+      // has a name of its own for the amount that it took from a chunk. That name is not shown: the path conditions
+      // say which chunk it is, and the amount that is left is calculated.
+      // read takes a half of the permission to the field and returns it
+      assert(heap(lines(19)).contains("acc(&c.count)"))
+      assert(heap(lines(19)).contains("acc(d.Mem(), 1/2)") && heap(lines(19)).contains("acc(e.Mem(), 1/2)"))
+      // keep takes a quarter of the instance that it is called with, and nothing of the other one
+      assert(heap(lines(21)).contains("acc(d.Mem(), 1/4)") && heap(lines(21)).contains("acc(e.Mem(), 1/2)"))
+      assert(heap(lines(22)).contains("acc(d.Mem(), 1/4)") && heap(lines(22)).contains("acc(e.Mem(), 1/4)"))
+      // Of an amount p that is positive, the half that keep needs is the smaller one of what the path has and what
+      // is needed.
+      assert(lines(27).startsWith("\tkeep(c, p/2) // {heap: [acc(c.Mem(), (p-(p/2)))], pcs_added: ["))
+      assert(!lines.exists(_.contains("pTaken")))
+    }
+  }
+
+  test("conditions that only say that one location holds one value are left out") {
+    withDirectory { directory =>
+      val source =
+        """package main
+          |
+          |type Cell struct {
+          |	value int
+          |}
+          |
+          |requires acc(&c.value) && acc(&d.value) && acc(p)
+          |requires c.value == d.value ==> *p > 0
+          |func both(c, d *Cell, p *int) {
+          |	c.value = d.value + *p
+          |	*p = c.value
+          |}
+          |""".stripMargin
+      val (result, lines) = annotate(directory, "locations.gobra", source)
+      assert(result == VerifierResult.Success)
+      assert(lines.map(withoutComments) == source.split("\n", -1).toVector)
+      // Silicon assumes for every two of the three locations that they hold the same value if they are the same
+      // location, e.g. ((&d.value == &c.value) ==> (c.value == d.value)) and ((p == &d.value) ==> (d.value == *p)).
+      // None of these is shown, however the two locations are written.
+      val states = lines.filter(_.contains("{heap: "))
+      Seq(" == &", " == p)").foreach(sameLocation => assert(!states.exists(_.contains(sameLocation))))
+      // the implication of the precondition is a condition on values, and it is shown
+      assert(lines(9).contains(" ==> (*p > 0))"))
+      assert(lines(9).contains("(c.value == (d.value + *p))"))
+      assert(lines(10) == "\t*p = c.value // {heap: [acc(p), acc(&c.value), acc(&d.value)], pcs_added: [(*p == c.value), (p != null)]}")
+      // the value that *p had is only in conditions that are left out: its name is not defined
+      assert(!lines.exists(_.contains(" = *p")))
     }
   }
 
