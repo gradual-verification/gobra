@@ -11,7 +11,7 @@ import viper.gobra.frontend.PackageResolver.RegularImport
 import viper.gobra.frontend.info.TypeInfo
 import viper.gobra.translator.Names
 import viper.gobra.translator.library.fields.Fields
-import viper.silicon.logger.{DomainFunctionRole, VariableRole}
+import viper.silicon.logger.{DomainFunctionRole, FunctionRole, VariableRole}
 import viper.silver.{ast => vpr}
 
 import java.nio.file.Path
@@ -28,6 +28,17 @@ object SourceNames {
       case _ => memberProxy(node, info.node).flatMap(memberName)
     }
   }
+
+  /** The type of the variable of the source that `node` declares, as the source writes it, if it declares the
+    * variable of a quantifier: `int32` for the declaration that encodes `i` in `forall i int32 :: ...`. */
+  def typeOf(node: vpr.Node): Option[String] = Source.unapply(node).flatMap { info =>
+    info.pnode match {
+      case frontend.PBoundVariable(_, typ) => Some(typePrinter.format(typ))
+      case _ => None
+    }
+  }
+
+  private lazy val typePrinter = new frontend.DefaultPrettyPrinter
 
   /** What `node` has of the variable of the source that it encodes: Gobra encodes a shared variable (`x@`), whose
     * address can be taken, by its address, and keeps the value in the heap; an exclusive variable is encoded by
@@ -84,8 +95,50 @@ object SourceNames {
     * source names of the clause and fields involved. Each of these functions carries the internal node it is
     * generated for: the ADT definition (tag, default value and rank), a clause (constructor and clause tag) or a
     * field (destructor). A constructor that the file of `member` cannot name, because it does not import the ADT's
-    * package, has no role: its applications keep their encoded form, which the JSON log leaves out. */
+    * package, has no role: its applications keep their encoded form, which the JSON log leaves out. The domain
+    * functions of the encodings of slices and arrays have roles as well ([[collectionFunctionRole]]). */
   def domainFunctionRole(function: vpr.DomainFunc, member: vpr.Member): Option[DomainFunctionRole] =
+    collectionFunctionRole(function).orElse(adtFunctionRole(function, member))
+
+  /** What the domain functions of the encodings of slices (`SlicesImpl`) and of arrays whose elements are in the
+    * heap (`ArraysImpl`) denote, by domain and name: they are generated without a node of the source. */
+  private val collectionFunctionRoles: Map[(String, String), DomainFunctionRole] = Map(
+    (Names.sliceDomain, Names.sliceArrayFunc) -> DomainFunctionRole.SliceArray,
+    (Names.sliceDomain, Names.sliceOffsetFunc) -> DomainFunctionRole.SliceOffset,
+    (Names.sliceDomain, Names.sliceLengthFunc) -> DomainFunctionRole.Length,
+    (Names.sliceDomain, Names.sliceCapacityFunc) -> DomainFunctionRole.Capacity,
+    (Names.sharedArrayDomain, Names.sharedArrayLocFunc) -> DomainFunctionRole.ArrayElement,
+    (Names.sharedArrayDomain, Names.sharedArrayLenFunc) -> DomainFunctionRole.Length)
+
+  private def collectionFunctionRole(function: vpr.DomainFunc): Option[DomainFunctionRole] =
+    if (Source.unapply(function).isDefined) None
+    else collectionFunctionRoles.get((function.domainName, function.name))
+
+  /** What a function that the encodings of slices (`SliceEncoding`, `SlicesImpl`) and of arrays (the embeddings of
+    * `ExclusiveArrayComponentImpl` and `SharedArrayComponentImpl`) generate denotes ([[FunctionRole]]). They are
+    * generated without a node of the source, and are recognized by their names. Most names end with the type that
+    * the function is generated for, e.g. `ssliceFromSlice_Ref`, and the embeddings of arrays unbox an array value
+    * (`unbox_Emb_3_Intint$$$$_E_$$$_Seq_Int`) or a pointer to an array whose elements are in the heap
+    * (`unbox_Emb_3_Intint$$$_S_$$$_ShArray_Ref`): what they unbox to tells them apart. */
+  def functionRole(function: vpr.Function): Option[FunctionRole] =
+    if (Source.unapply(function).isDefined) None
+    else {
+      val name = function.name
+      def isGeneratedBy(prefix: String): Boolean = name.startsWith(prefix + "_")
+      if (name == Names.sliceAddFunc) Some(FunctionRole.Sum)
+      else if (Seq(Names.sliceFromSlice, Names.fullSliceFromSlice, Names.sliceFromArray, Names.fullSliceFromArray)
+          .exists(isGeneratedBy)) Some(FunctionRole.Slicing)
+      else if (isGeneratedBy(Names.sliceToSequence)) Some(FunctionRole.SliceElements)
+      else if (isGeneratedBy(Names.sliceDefaultFunc)) Some(FunctionRole.NilValue)
+      else if (isGeneratedBy(s"${Names.embeddingUnboxFunc}_${Names.embeddingDomain}")) function.typ match {
+        case array: vpr.DomainType if array.domainName == Names.sharedArrayDomain => Some(FunctionRole.PointedArray)
+        case _: vpr.SeqType => Some(FunctionRole.ArrayElements)
+        case _ => None
+      }
+      else None
+    }
+
+  private def adtFunctionRole(function: vpr.DomainFunc, member: vpr.Member): Option[DomainFunctionRole] =
     Source.unapply(function).flatMap { info =>
       val adt = function.domainName
       info.node match {

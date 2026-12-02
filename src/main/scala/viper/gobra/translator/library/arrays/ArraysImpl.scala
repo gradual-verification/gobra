@@ -55,8 +55,8 @@ class ArraysImpl extends Arrays {
     val iDecl = vpr.LocalVarDecl("i", vpr.Int)()
     val i = iDecl.localVar
 
-    val locFunc = vpr.DomainFunc(s"${Names.sharedArrayDomain}loc", Seq(aDecl, iDecl), typeVar)(domainName = domainName)
-    val lenFunc = vpr.DomainFunc(s"${Names.sharedArrayDomain}len", Seq(aDecl), vpr.Int)(domainName = domainName)
+    val locFunc = vpr.DomainFunc(Names.sharedArrayLocFunc, Seq(aDecl, iDecl), typeVar)(domainName = domainName)
+    val lenFunc = vpr.DomainFunc(Names.sharedArrayLenFunc, Seq(aDecl), vpr.Int)(domainName = domainName)
     val firstFunc = vpr.DomainFunc(s"${Names.sharedArrayDomain}first", Seq(rDecl), domainType)(domainName = domainName)
     val secondFunc = vpr.DomainFunc(s"${Names.sharedArrayDomain}second", Seq(rDecl), vpr.Int)(domainName = domainName)
 

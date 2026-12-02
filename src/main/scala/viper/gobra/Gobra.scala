@@ -389,7 +389,9 @@ class Gobra extends GoVerifier with GoIdeVerifier {
   private def performVerification(config: Config, pkgInfo: PackageInfo, viperTask: BackendVerifier.Task)(implicit executor: GobraExecutionContext): IntermediateVerifierResult[VerifierResult] = {
     if (config.shouldVerify) {
       SymbExLogger.sourceNameFinder = Some(SourceNames.fromViper)
+      SymbExLogger.sourceTypeFinder = Some(SourceNames.typeOf)
       SymbExLogger.domainFunctionRole = Some(SourceNames.domainFunctionRole)
+      SymbExLogger.functionRole = Some(SourceNames.functionRole)
       SymbExLogger.variableRole = Some(SourceNames.variableRole)
       SymbExLogger.isPointerTarget = Some(SourceNames.isPointerTarget)
       SymbExLogger.hasReceiver = Some(SourceNames.hasReceiver)

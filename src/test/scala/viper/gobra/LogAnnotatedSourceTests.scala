@@ -178,7 +178,7 @@ class LogAnnotatedSourceTests extends AnyFunSuite {
           |}
           |
           |requires acc(&d.value)
-          |func add(d *Cell, s []int) {
+          |func add(d *Cell, s string) {
           |	d.value = d.value + len(s)
           |}
           |""".stripMargin
@@ -190,7 +190,7 @@ class LogAnnotatedSourceTests extends AnyFunSuite {
       // The value that c.value had before the assignment has a name, which the state after the assignment uses.
       assert(definitions.count(_.endsWith(" = c.value")) == 1)
       // The value that d.value had before its assignment gets a name as well, when the path condition of the
-      // assignment is printed. It is left out, because the length of a slice is not printed as Gobra code, and
+      // assignment is printed. It is left out, because the length of a string is not printed as Gobra code, and
       // with it goes the definition of the name.
       assert(!definitions.exists(_.endsWith(" = d.value")))
       definitions.foreach { definition =>
@@ -874,10 +874,216 @@ class LogAnnotatedSourceTests extends AnyFunSuite {
       // quantified conjunct that is bounded by b.n, and the path conditions keep it. Without a name for the value of
       // b.n in the instance, it cannot be printed, and neither could any other path condition of its line.
       assert(!lines.exists(_.contains("not printable")))
-      assert(lines(14).endsWith(" // bとn_15_13 = unfolding b.Mem() in b.n"))
+      assert(lines(14).endsWith(
+        " // bとn_15_13 = unfolding b.Mem() in b.n; bとdata_15_13 = unfolding b.Mem() in b.data"))
+      assert(lines(15).contains("(bとn_15_13 == len(bとdata_15_13))"))
       assert(lines(15).startsWith("\ty := x + 1 // {heap: [b.Mem()], pcs_added: ["))
       assert(lines(15).contains("(0 < bとn_15_13)"))
       assert(lines(15).contains("(y == (x + 1))"))
+    }
+  }
+
+  test("the elements of a slice are written as in Gobra, in the heap and in path conditions") {
+    withDirectory { directory =>
+      val source =
+        """package main
+          |
+          |requires 0 <= i && i < len(a) && 0 <= j && j < len(a) && i != j
+          |requires acc(&a[i]) && acc(&a[j])
+          |ensures  acc(&a[i]) && acc(&a[j])
+          |func swap(a []int32, i, j int) {
+          |	ai := a[i]
+          |	aj := a[j]
+          |	a[i] = aj
+          |	a[j] = ai
+          |}
+          |""".stripMargin
+      val (result, lines) = annotate(directory, "elements.gobra", source)
+      assert(result == VerifierResult.Success)
+      assert(lines.map(withoutComments) == source.split("\n", -1).toVector)
+      def heap(line: String): String = line.substring(line.indexOf("{heap: ["), line.indexOf("], pcs_added: "))
+      // The encoding has the element i of a as the location at a's offset plus i in a's array, and the length of a
+      // as a function of a.
+      assert(heap(lines(6)).contains("acc(&a[i])") && heap(lines(6)).contains("acc(&a[j])"))
+      assert(lines(6).contains("(i < len(a))"))
+      assert(lines(6).contains("(ai == a[i])"))
+      assert(lines(8).contains("(a[i] == aj)"))
+      assert(lines(9).contains("(a[j] == ai)"))
+      lines.flatMap(_.split(" // ").drop(1)).foreach { comment =>
+        Seq("ShArray", "sarray", "soffset", "sadd", "slen", "#").foreach(encoded => assert(!comment.contains(encoded), comment))
+      }
+    }
+  }
+
+  test("lengths, capacities, slice expressions and nil of slices, and elements and lengths of arrays") {
+    withDirectory { directory =>
+      val source =
+        """package main
+          |
+          |requires len(s) > 2 && cap(s) >= len(s)
+          |requires forall k int :: {&s[k]} 0 <= k && k < len(s) ==> acc(&s[k])
+          |func slices(s []int) {
+          |	t := s[1:]
+          |	assert len(t) == len(s) - 1
+          |	var u []int
+          |	assert u == nil
+          |}
+          |
+          |func arrays(x int) {
+          |	a@ := [3]int{1, 2, 3}
+          |	assert len(a) == 3
+          |	var b [3]int
+          |	b[1] = x
+          |	assert b[1] == x
+          |}
+          |""".stripMargin
+      val (result, lines) = annotate(directory, "collections.gobra", source)
+      assert(result == VerifierResult.Success)
+      assert(lines.map(withoutComments) == source.split("\n", -1).toVector)
+      assert(lines(5).contains("(len(s) > 2)"))
+      assert(lines(5).contains("(cap(s) >= len(s))"))
+      // s[1:] goes up to the length of s
+      assert(lines(5).contains("(t == s[1:len(s)])"))
+      assert(lines(6).contains("(len(t) == (len(s) - 1))"))
+      assert(lines(7).contains("(u == nil)"))
+      // an array whose address is taken, and one that is a value
+      assert(lines(13).contains("(len(a) == 3)"))
+      // The encoding's quantifier over the indices of a is written with a variable of its own.
+      assert(lines(12).contains("{heap: [forall i int :: (((0 <= i) && (i < 3)) ==> acc(&a[i]))], "))
+      assert(lines(16).contains("(b[1] == x)"))
+      // The encoding has quantifiers of its own over the indices of an array, e.g. for the initial value of b, and
+      // names their variables after the array: they are not shown.
+      assert(!lines.exists(line => line.contains("b[b]") || line.contains("a[a]")))
+    }
+  }
+
+  test("the values of elements that a quantifier gives permission to are the elements, or earlier values") {
+    withDirectory { directory =>
+      val source =
+        """package main
+          |
+          |requires len(s) > 2
+          |requires forall k int :: {&s[k]} 0 <= k && k < len(s) ==> acc(&s[k])
+          |func values(s []int, x int) (res int) {
+          |	res = s[0] + x
+          |	s[1] = res
+          |	y := s[1]
+          |	s[0] = s[0] + 1
+          |	assert y == res
+          |}
+          |
+          |requires forall k int :: {&s[k]} 0 <= k && k < len(s) ==> acc(&s[k])
+          |func zero(s []int) {
+          |	invariant 0 <= i && i <= len(s)
+          |	invariant forall k int :: {&s[k]} 0 <= k && k < len(s) ==> acc(&s[k])
+          |	invariant forall k int :: {&s[k]} 0 <= k && k < i ==> s[k] == 0
+          |	for i := 0; i < len(s); i++ {
+          |		s[i] = 0
+          |	}
+          |}
+          |""".stripMargin
+      val (result, lines) = annotate(directory, "values.gobra", source)
+      assert(result == VerifierResult.Success)
+      assert(lines.map(withoutComments) == source.split("\n", -1).toVector)
+      // Silicon reads a field that a quantifier gives permission to from the field value function of the chunk for
+      // the elements of s, and from a summary of its chunks once an assignment made a chunk for one element.
+      assert(lines(5).contains("(res == (s[0] + x))"))
+      assert(lines(6).contains("(s[1] == res)"))
+      assert(lines(7).contains("(y == s[1])"))
+      // The assignment to s[0] reads the value that s[0] has after line 7, from the chunks of that state: once it
+      // changed them, that value is an earlier value, which is named where the heap had it.
+      assert(lines(8).contains("(s[0] == (sと0と_7_2 + 1))"))
+      assert(lines(6).endsWith(" // sと0と_7_2 = s[0]"))
+      // the invariant where the loop ends
+      assert(lines(19).contains("forall k int :: ((((0 <= k) && (k < i)) ==> (s[k] == 0)))"))
+      assert(lines(18).contains("(s[i] == 0)"))
+      // The chunk that the precondition's quantifier made is written as the quantifier. An assignment takes the
+      // permission to an element from it, into a chunk for that element.
+      assert(lines(5).startsWith("\tres = s[0] + x // {heap: [forall k int :: (((0 <= k) && (k < len(s))) ==> acc(&s[k]))], "))
+      assert(lines(6).startsWith(
+        "\ts[1] = res // {heap: [forall k int :: ((((0 <= k) && (k < len(s))) && (k != 1)) ==> acc(&s[k])), acc(&s[1])], "))
+      assert(lines(8).contains("{heap: [forall k int :: ((((0 <= k) && (k < len(s))) && ((k != 1) && (k != 0))) ==> " +
+        "acc(&s[k])), acc(&s[1]), acc(&s[0])], "))
+      assert(lines(18).startsWith(
+        "\t\ts[i] = 0 // {heap: [forall k int :: ((((0 <= k) && (k < len(s))) && (k != i)) ==> acc(&s[k])), acc(&s[i])], "))
+    }
+  }
+
+  test("a function of the elements of a slice in an earlier heap has a name of its own") {
+    withDirectory { directory =>
+      val source =
+        """package main
+          |
+          |requires len(s) > 1
+          |requires forall k int :: {&s[k]} 0 <= k && k < len(s) ==> acc(&s[k])
+          |ensures  forall k int :: {&s[k]} 0 <= k && k < len(s) ==> acc(&s[k])
+          |ensures  s[0] == old(s[0]) + 1
+          |ensures  seq(s)[0] == old(seq(s))[0] + 1
+          |func bump(s []int)
+          |
+          |requires len(s) > 1
+          |requires forall k int :: {&s[k]} 0 <= k && k < len(s) ==> acc(&s[k])
+          |func caller(s []int) {
+          |	ghost xs := seq(s)
+          |	bump(s)
+          |	assert s[0] == xs[0] + 1
+          |}
+          |""".stripMargin
+      val (result, lines) = annotate(directory, "heaps.gobra", source)
+      assert(result == VerifierResult.Success)
+      assert(lines.map(withoutComments) == source.split("\n", -1).toVector)
+      // The postconditions of bump relate the elements of s and seq(s) before the call, in the heap at the start,
+      // to those after it.
+      assert(lines(13).contains("(s[0] == (sと0と_12_13 + 1))"))
+      assert(lines(13).contains("((seq(s))[0] == ((seqとsと_12_13)[0] + 1))"))
+      assert(lines(11).endsWith(" // sと0と_12_13 = s[0]; seqとsと_12_13 = seq(s)"))
+      assert(lines(12).contains("(xs == seq(s))"))
+    }
+  }
+
+  test("a variable that a quantifier of a callee binds does not take the name of a variable of the caller") {
+    withDirectory { directory =>
+      val source =
+        """package main
+          |
+          |ghost
+          |ensures forall i int :: 0 <= i && i < len(rest) ==> value <= rest[i]
+          |decreases
+          |func below(value int, rest seq[int])
+          |
+          |ghost
+          |requires 0 <= i && i <= len(xs)
+          |decreases
+          |func caller(value int, xs seq[int], i int) {
+          |	below(value, xs[i:])
+          |}
+          |""".stripMargin
+      val (result, lines) = annotate(directory, "capture.gobra", source)
+      assert(result == VerifierResult.Success)
+      assert(lines.map(withoutComments) == source.split("\n", -1).toVector)
+      // The postcondition of below, with xs[i:] for rest: the quantifier's variable is called i0, because i in the
+      // slice expression is the caller's i.
+      assert(lines(11).contains("forall i0 int :: ((((0 <= i0) && (i0 < len((xs)[i:]))) ==> (value <= ((xs)[i:])[i0])))"))
+      assert(!lines(11).contains("forall i int"))
+    }
+  }
+
+  test("the variables of quantifiers have the types of the source") {
+    withDirectory { directory =>
+      val source =
+        """package main
+          |
+          |requires forall k int32 :: 0 <= k && k < 3 ==> k < 5
+          |func narrow(x int32) {
+          |	assert forall k int32 :: 0 <= k && k < x ==> k < x + 1
+          |}
+          |""".stripMargin
+      val (result, lines) = annotate(directory, "types.gobra", source)
+      assert(result == VerifierResult.Success)
+      assert(lines.map(withoutComments) == source.split("\n", -1).toVector)
+      // Gobra encodes integers of all sizes as integers of Viper: the type is the one that the quantifier declares
+      assert(lines(4).contains("forall k int32 :: ((((0 <= k) && (k < 3)) ==> (k < 5)))"))
+      assert(lines(4).contains("forall k int32 :: ((((0 <= k) && (k < x)) ==> (k < (x + 1))))"))
     }
   }
 

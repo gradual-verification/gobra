@@ -146,11 +146,19 @@ object Names {
 
   // array
   def sharedArrayDomain: String = "ShArray"
+  def sharedArrayLocFunc: String = s"${sharedArrayDomain}loc"
+  def sharedArrayLenFunc: String = s"${sharedArrayDomain}len"
   def arrayConversionFunc: String = "arrayConversion"
   def arrayDefaultFunc: String = "arrayDefault"
   def arrayNilFunc: String = "arrayNil"
 
   // slices
+  def sliceDomain: String = "Slice"
+  def sliceArrayFunc: String = "sarray"
+  def sliceOffsetFunc: String = "soffset"
+  def sliceLengthFunc: String = "slen"
+  def sliceCapacityFunc: String = "scap"
+  def sliceAddFunc: String = "sadd"
   def fullSliceFromArray: String = "sfullSliceFromArray"
   def fullSliceFromSlice: String = "sfullSliceFromSlice"
   def sliceConstruct: String = "sconstruct"

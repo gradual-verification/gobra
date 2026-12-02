@@ -6,13 +6,14 @@
 
 package viper.gobra.translator.library.slices
 
+import viper.gobra.translator.Names
 import viper.gobra.translator.library.arrays.Arrays
 import viper.silver.plugin.standard.termination
 import viper.gobra.translator.util.ViperUtil.synthesized
 import viper.silver.{ast => vpr}
 
 class SlicesImpl(val arrays : Arrays) extends Slices {
-  private val domainName : String = "Slice"
+  private val domainName : String = Names.sliceDomain
   private val typeVar : vpr.TypeVar = vpr.TypeVar("T")
   private val domainType: vpr.DomainType = vpr.DomainType(domainName, Map[vpr.TypeVar, vpr.Type](typeVar -> typeVar))(Seq(typeVar))
 
@@ -30,7 +31,7 @@ class SlicesImpl(val arrays : Arrays) extends Slices {
     * }}}
     */
   private lazy val sarray_func : vpr.DomainFunc = vpr.DomainFunc(
-    "sarray",
+    Names.sliceArrayFunc,
     Seq(vpr.LocalVarDecl("s", domainType)()),
     arrays.typ(typeVar)
   )(domainName = domainName)
@@ -41,7 +42,7 @@ class SlicesImpl(val arrays : Arrays) extends Slices {
     * }}}
     */
   private lazy val soffset_func : vpr.DomainFunc = vpr.DomainFunc(
-    "soffset",
+    Names.sliceOffsetFunc,
     Seq(vpr.LocalVarDecl("s", domainType)()),
     vpr.Int
   )(domainName = domainName)
@@ -52,7 +53,7 @@ class SlicesImpl(val arrays : Arrays) extends Slices {
     * }}}
     */
   private lazy val slen_func : vpr.DomainFunc = vpr.DomainFunc(
-    "slen",
+    Names.sliceLengthFunc,
     Seq(vpr.LocalVarDecl("s", domainType)()),
     vpr.Int
   )(domainName = domainName)
@@ -63,7 +64,7 @@ class SlicesImpl(val arrays : Arrays) extends Slices {
     * }}}
     */
   private lazy val scap_func : vpr.DomainFunc = vpr.DomainFunc(
-    "scap",
+    Names.sliceCapacityFunc,
     Seq(vpr.LocalVarDecl("s", domainType)()),
     vpr.Int
   )(domainName = domainName)
@@ -288,7 +289,7 @@ class SlicesImpl(val arrays : Arrays) extends Slices {
     val body : vpr.Exp = vpr.Add(lDecl.localVar, rDecl.localVar)()
     val post : vpr.Exp = vpr.EqCmp(vpr.Result(vpr.Int)(), body)()
     val pre  : vpr.Exp = synthesized(termination.DecreasesTuple(Seq.empty, None))("Termination measure")
-    vpr.Function("sadd", Seq(lDecl, rDecl), vpr.Int, Seq(pre), Seq(post), Some(body))()
+    vpr.Function(Names.sliceAddFunc, Seq(lDecl, rDecl), vpr.Int, Seq(pre), Seq(post), Some(body))()
   }
 
   /**
